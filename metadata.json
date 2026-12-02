@@ -1,0 +1,6 @@
+{
+  "name": "المستند الذكي",
+  "description": "منصة ذكية لتحويل ملفات PDF والمستندات المصورة إلى مستندات رقمية قابلة للتحرير (DOCX, XLSX, PPTX, HTML, TXT, CSV, Searchable PDF) باستخدام Gemini Vision وOCR",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

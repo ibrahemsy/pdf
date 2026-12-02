@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User conversion preferences and default OCR settings",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "autoDeskew": { "type": "boolean", "description": "Automatically correct page rotation and skew" },
+        "autoEnhance": { "type": "boolean", "description": "Enhance scan contrast and denoise before OCR" },
+        "handwritingMode": { "type": "boolean", "description": "Enable high-sensitivity handwriting recognition" },
+        "parallelPages": { "type": "integer", "description": "Number of pages processed in parallel (1-4)" },
+        "defaultExportFormat": {
+          "type": "string",
+          "enum": ["DOCX", "XLSX", "PPTX", "HTML", "TXT", "CSV", "PDF_SEARCHABLE"]
+        },
+        "preferredLanguages": { "type": "array", "description": "Preferred OCR language hints" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "displayName", "autoDeskew", "autoEnhance", "handwritingMode", "parallelPages", "defaultExportFormat", "preferredLanguages", "createdAt", "updatedAt"]
+    },
+    "ConversionJob": {
+      "title": "ConversionJob",
+      "description": "Document conversion project tracking pages, confidence, and batch status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase UID" },
+        "title": { "type": "string", "description": "Document or batch title" },
+        "sourceType": { "type": "string", "enum": ["PDF", "IMAGE", "BATCH_IMAGES"] },
+        "sourceMimeType": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "totalPages": { "type": "integer" },
+        "processedPages": { "type": "integer" },
+        "failedPages": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["QUEUED", "PROCESSING", "PAUSED", "COMPLETED", "NEEDS_REVIEW", "FAILED"]
+        },
+        "detectedLanguages": { "type": "array" },
+        "averageConfidence": { "type": "number" },
+        "reviewItemCount": { "type": "integer" },
+        "localFolderId": { "type": "string" },
+        "lastExportFormat": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "sourceType", "sourceMimeType", "fileSizeBytes", "totalPages", "processedPages", "failedPages", "status", "detectedLanguages", "averageConfidence", "reviewItemCount", "localFolderId", "createdAt", "updatedAt"]
+    },
+    "ReconstructedPage": {
+      "title": "ReconstructedPage",
+      "description": "Single page OCR extraction, layout blocks, uncertain tokens, and QA status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "jobId": { "type": "string" },
+        "pageIndex": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "PROCESSING", "COMPLETED", "NEEDS_REVIEW", "FAILED"]
+        },
+        "detectedLanguage": { "type": "string" },
+        "rtlLayout": { "type": "boolean" },
+        "orientationDegrees": { "type": "integer" },
+        "skewAngleDegrees": { "type": "number" },
+        "confidencePercent": { "type": "number" },
+        "hasHandwriting": { "type": "boolean" },
+        "headerText": { "type": "string" },
+        "footerText": { "type": "string" },
+        "pageNumberText": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "originalImageFile": { "type": "string" },
+        "enhancedImageFile": { "type": "string" },
+        "blocks": { "type": "array" },
+        "uncertainTokens": { "type": "array" },
+        "lostElements": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "jobId", "pageIndex", "status", "detectedLanguage", "rtlLayout", "orientationDegrees", "skewAngleDegrees", "confidencePercent", "hasHandwriting", "blocks", "uncertainTokens", "lostElements", "createdAt", "updatedAt"]
+    },
+    "ConversionHistoryEntry": {
+      "title": "ConversionHistoryEntry",
+      "description": "Immutable audit log entry for conversions, exports, edits, and reprocessing",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "jobId": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "action": { "type": "string", "enum": ["CONVERTED", "EXPORTED", "REPROCESSED", "EDITED"] },
+        "pageCount": { "type": "integer" },
+        "averageConfidence": { "type": "number" },
+        "exportFormat": { "type": "string" },
+        "exportedFileName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "jobId", "jobTitle", "action", "pageCount", "averageConfidence", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User OCR preferences and profile"
+    },
+    "/users/{userId}/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ConversionJob" },
+      "description": "User document conversion jobs"
+    },
+    "/users/{userId}/jobs/{jobId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/ReconstructedPage" },
+      "description": "Reconstructed pages belonging to a conversion job"
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/ConversionHistoryEntry" },
+      "description": "Conversion and export audit log entries"
+    }
+  }
+}

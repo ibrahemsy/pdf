@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-smartpdf-b46b27f7-1a3f-4bf7-88c1-0a493c7464ff</string>
+    <string name="recaptcha_site_key" translatable="false">6LcRcj0uAAAAAGfKVOFoSNy5nMhe2It0h9towfno</string>
+</resources>

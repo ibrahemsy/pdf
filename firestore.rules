@@ -1,0 +1,209 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidExportFormat(fmt) {
+      return fmt in ['DOCX', 'XLSX', 'PPTX', 'HTML', 'TXT', 'CSV', 'PDF_SEARCHABLE'];
+    }
+
+    function isValidJobStatus(status) {
+      return status in ['QUEUED', 'PROCESSING', 'PAUSED', 'COMPLETED', 'NEEDS_REVIEW', 'FAILED'];
+    }
+
+    function isValidPageStatus(status) {
+      return status in ['PENDING', 'PROCESSING', 'COMPLETED', 'NEEDS_REVIEW', 'FAILED'];
+    }
+
+    function isValidSourceType(t) {
+      return t in ['PDF', 'IMAGE', 'BATCH_IMAGES'];
+    }
+
+    function isValidHistoryAction(a) {
+      return a in ['CONVERTED', 'EXPORTED', 'REPROCESSED', 'EDITED'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.autoDeskew is bool &&
+             data.autoEnhance is bool &&
+             data.handwritingMode is bool &&
+             data.parallelPages is int && data.parallelPages >= 1 && data.parallelPages <= 4 &&
+             data.defaultExportFormat is string && isValidExportFormat(data.defaultExportFormat) &&
+             data.preferredLanguages is list && data.preferredLanguages.size() <= 20 &&
+             (data.preferredLanguages.size() == 0 || data.preferredLanguages[0] is string);
+    }
+
+    function isValidConversionJob(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.sourceType is string && isValidSourceType(data.sourceType) &&
+             data.sourceMimeType is string && data.sourceMimeType.size() >= 1 && data.sourceMimeType.size() <= 100 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+             data.totalPages is int && data.totalPages >= 1 && data.totalPages <= 1000 &&
+             data.processedPages is int && data.processedPages >= 0 && data.processedPages <= 1000 &&
+             data.failedPages is int && data.failedPages >= 0 && data.failedPages <= 1000 &&
+             data.status is string && isValidJobStatus(data.status) &&
+             data.detectedLanguages is list && data.detectedLanguages.size() <= 20 &&
+             (data.detectedLanguages.size() == 0 || data.detectedLanguages[0] is string) &&
+             (data.averageConfidence is int || data.averageConfidence is float) &&
+             data.averageConfidence >= 0 && data.averageConfidence <= 100 &&
+             data.reviewItemCount is int && data.reviewItemCount >= 0 && data.reviewItemCount <= 5000 &&
+             data.localFolderId is string && data.localFolderId.size() >= 1 && data.localFolderId.size() <= 128 &&
+             (!('lastExportFormat' in data) || (data.lastExportFormat is string && data.lastExportFormat.size() <= 40));
+    }
+
+    function isValidReconstructedPage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.jobId is string && data.jobId.size() >= 1 && data.jobId.size() <= 128 &&
+             data.pageIndex is int && data.pageIndex >= 0 && data.pageIndex < 1000 &&
+             data.status is string && isValidPageStatus(data.status) &&
+             data.detectedLanguage is string && data.detectedLanguage.size() <= 40 &&
+             data.rtlLayout is bool &&
+             data.orientationDegrees is int && data.orientationDegrees in [0, 90, 180, 270] &&
+             (data.skewAngleDegrees is int || data.skewAngleDegrees is float) &&
+             data.skewAngleDegrees >= -45 && data.skewAngleDegrees <= 45 &&
+             (data.confidencePercent is int || data.confidencePercent is float) &&
+             data.confidencePercent >= 0 && data.confidencePercent <= 100 &&
+             data.hasHandwriting is bool &&
+             data.blocks is list && data.blocks.size() <= 250 &&
+             data.uncertainTokens is list && data.uncertainTokens.size() <= 250 &&
+             data.lostElements is list && data.lostElements.size() <= 100 &&
+             (!('headerText' in data) || (data.headerText is string && data.headerText.size() <= 500)) &&
+             (!('footerText' in data) || (data.footerText is string && data.footerText.size() <= 500)) &&
+             (!('pageNumberText' in data) || (data.pageNumberText is string && data.pageNumberText.size() <= 40)) &&
+             (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 500)) &&
+             (!('originalImageFile' in data) || (data.originalImageFile is string && data.originalImageFile.size() <= 200)) &&
+             (!('enhancedImageFile' in data) || (data.enhancedImageFile is string && data.enhancedImageFile.size() <= 200));
+    }
+
+    function isValidHistoryEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.jobId is string && data.jobId.size() >= 1 && data.jobId.size() <= 128 &&
+             data.jobTitle is string && data.jobTitle.size() >= 1 && data.jobTitle.size() <= 160 &&
+             data.action is string && isValidHistoryAction(data.action) &&
+             data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 1000 &&
+             (data.averageConfidence is int || data.averageConfidence is float) &&
+             data.averageConfidence >= 0 && data.averageConfidence <= 100 &&
+             (!('exportFormat' in data) || (data.exportFormat is string && data.exportFormat.size() <= 40)) &&
+             (!('exportedFileName' in data) || (data.exportedFileName is string && data.exportedFileName.size() <= 200));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'autoDeskew', 'autoEnhance', 'handwritingMode', 'parallelPages', 'defaultExportFormat', 'preferredLanguages', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'autoDeskew', 'autoEnhance', 'handwritingMode', 'parallelPages', 'defaultExportFormat', 'preferredLanguages', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'autoDeskew', 'autoEnhance', 'handwritingMode', 'parallelPages', 'defaultExportFormat', 'preferredLanguages', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /jobs/{jobId} {
+        allow get: if isOwner(userId) && isValidId(jobId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(jobId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'title', 'sourceType', 'sourceMimeType', 'fileSizeBytes', 'totalPages', 'processedPages', 'failedPages', 'status', 'detectedLanguages', 'averageConfidence', 'reviewItemCount', 'localFolderId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'sourceType', 'sourceMimeType', 'fileSizeBytes', 'totalPages', 'processedPages', 'failedPages', 'status', 'detectedLanguages', 'averageConfidence', 'reviewItemCount', 'localFolderId', 'lastExportFormat', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidConversionJob(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(jobId) &&
+                         isValidConversionJob(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'totalPages', 'processedPages', 'failedPages', 'status', 'detectedLanguages', 'averageConfidence', 'reviewItemCount', 'lastExportFormat', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(jobId);
+
+        match /pages/{pageId} {
+          allow get: if isOwner(userId) && isValidId(jobId) && isValidId(pageId);
+          allow list: if isOwner(userId) && isValidId(jobId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(jobId) &&
+                           isValidId(pageId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().jobId == jobId &&
+                           incoming().keys().hasAll(['userId', 'jobId', 'pageIndex', 'status', 'detectedLanguage', 'rtlLayout', 'orientationDegrees', 'skewAngleDegrees', 'confidencePercent', 'hasHandwriting', 'blocks', 'uncertainTokens', 'lostElements', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'jobId', 'pageIndex', 'status', 'detectedLanguage', 'rtlLayout', 'orientationDegrees', 'skewAngleDegrees', 'confidencePercent', 'hasHandwriting', 'headerText', 'footerText', 'pageNumberText', 'errorMessage', 'originalImageFile', 'enhancedImageFile', 'blocks', 'uncertainTokens', 'lostElements', 'createdAt', 'updatedAt']) &&
+                           incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           isValidReconstructedPage(incoming());
+
+          allow update: if isOwner(userId) &&
+                           isValidId(jobId) &&
+                           isValidId(pageId) &&
+                           isValidReconstructedPage(incoming()) &&
+                           incoming().userId == existing().userId &&
+                           incoming().jobId == existing().jobId &&
+                           incoming().pageIndex == existing().pageIndex &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'detectedLanguage', 'rtlLayout', 'orientationDegrees', 'skewAngleDegrees', 'confidencePercent', 'hasHandwriting', 'headerText', 'footerText', 'pageNumberText', 'errorMessage', 'originalImageFile', 'enhancedImageFile', 'blocks', 'uncertainTokens', 'lostElements', 'updatedAt']);
+
+          allow delete: if isOwner(userId) && isValidId(jobId) && isValidId(pageId);
+        }
+      }
+
+      match /history/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'jobId', 'jobTitle', 'action', 'pageCount', 'averageConfidence', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'jobId', 'jobTitle', 'action', 'pageCount', 'averageConfidence', 'exportFormat', 'exportedFileName', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidHistoryEntry(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+    }
+  }
+}

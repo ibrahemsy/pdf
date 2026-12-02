@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">المستند الذكي</string>
+    <string name="developer_name">ابراهيم زينب</string>
+    <string name="developer_credit">تطوير: ابراهيم زينب</string>
+    <string name="nav_dashboard">لوحة التحكم</string>
+    <string name="nav_workspace">مساحة العمل</string>
+    <string name="nav_history">السجل</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="auth_title">المستند الذكي</string>
+    <string name="auth_subtitle">تحويل ذكي للمستندات المصورة وملفات PDF إلى ملفات رقمية حقيقية قابلة للتحرير</string>
+    <string name="sign_in_google">تسجيل الدخول باستخدام Google</string>
+    <string name="drop_zone_title">إسقاط أو اختيار الملفات للتحويل</string>
+    <string name="drop_zone_subtitle">يدعم PDF نصي وممسوح ضوئياً، كتب مصورة، JPG / PNG / TIFF، وخط اليد بأكثر من 15 لغة</string>
+    <string name="pick_documents">اختيار ملفات PDF / مستندات</string>
+    <string name="pick_images">اختيار صور من المعرض</string>
+    <string name="export_document">تصدير المستند</string>
+    <string name="reprocess_page">إعادة معالجة الصفحة</string>
+    <string name="proofread_page">تصحيح الأخطاء</string>
+    <string name="retry_failed">إعادة معالجة الفاشلة</string>
+    <string name="pause_processing">إيقاف مؤقت</string>
+    <string name="resume_processing">استكمال المعالجة</string>
+</resources>
