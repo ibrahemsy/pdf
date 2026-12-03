@@ -117,6 +117,10 @@ class PageVisionPreprocessor {
         bottom: Int,
         right: Int
     ): Bitmap? {
+        // Android's coerceIn throws when the bitmap is smaller than the requested bounds.
+        // Tiny images cannot produce a useful crop, so reject them without throwing.
+        if (bitmap.width < 16 || bitmap.height < 16 || bitmap.isRecycled) return null
+
         val safeLeft = ((left.coerceIn(0, 999) / 1000f) * bitmap.width).roundToInt()
             .coerceIn(0, bitmap.width - 2)
         val safeTop = ((top.coerceIn(0, 999) / 1000f) * bitmap.height).roundToInt()
@@ -131,8 +135,11 @@ class PageVisionPreprocessor {
         return Bitmap.createBitmap(bitmap, safeLeft, safeTop, w, h)
     }
 
-    fun scaleForGeminiPayload(bitmap: Bitmap, maxLongEdge: Int = 1536): Bitmap =
-        scaleDownIfNeeded(bitmap, maxLongEdge)
+    fun scaleForGeminiPayload(bitmap: Bitmap, maxLongEdge: Int = 1536): Bitmap {
+        require(maxLongEdge > 0) { "maxLongEdge must be positive" }
+        require(!bitmap.isRecycled) { "bitmap is recycled" }
+        return scaleDownIfNeeded(bitmap, maxLongEdge)
+    }
 
     private fun scaleDownIfNeeded(bitmap: Bitmap, maxLongEdge: Int): Bitmap {
         val longest = maxOf(bitmap.width, bitmap.height)
