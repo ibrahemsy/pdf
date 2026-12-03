@@ -52,6 +52,22 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun mergePageSnapshots(
+    cachedPages: List<ReconstructedPage>,
+    fetchedPages: List<ReconstructedPage>,
+    totalPages: Int
+): List<ReconstructedPage> {
+    require(totalPages > 0) { "totalPages must be positive" }
+    val merged = LinkedHashMap<Long, ReconstructedPage>()
+    cachedPages.forEach { page ->
+        if (page.pageIndex in 0 until totalPages.toLong()) merged[page.pageIndex] = page
+    }
+    // Fresh repository data wins over the asynchronously updated UI cache.
+    fetchedPages.forEach { page ->
+        if (page.pageIndex in 0 until totalPages.toLong()) merged[page.pageIndex] = page
+    }
+    return merged.values.sortedBy { it.pageIndex }
+}
 sealed interface ExportUiState {
     data object Idle : ExportUiState
     data class Generating(val format: ExportFormat) : ExportUiState
@@ -479,7 +495,7 @@ class ConversionViewModel(
                         }.awaitAll()
                     }
                     // Refresh checkpoint & job metrics after each batch
-                    val currentPages = getLatestPagesSnapshot(jobId)
+                    val currentPages = getLatestPagesSnapshot(jobId, totalPages)
                     val completed = currentPages.filter {
                         it.resolvedStatus() == PageStatus.COMPLETED || it.resolvedStatus() == PageStatus.NEEDS_REVIEW
                     }.filter { it.pageIndex in 0 until totalPages.toLong() }
@@ -495,7 +511,7 @@ class ConversionViewModel(
                 }
 
                 if (!pauseFlag.get()) {
-                    val finalPages = getLatestPagesSnapshot(jobId)
+                    val finalPages = getLatestPagesSnapshot(jobId, totalPages)
                     updateJobStats(jobId, finalPages, totalPages, forceStatus = null)
                     val avgConf = finalPages.filter { it.confidencePercent > 0 }.map { it.confidencePercent }
                         .average().takeIf { !it.isNaN() } ?: 0.0
@@ -665,12 +681,13 @@ class ConversionViewModel(
         )
     }
 
-    private suspend fun getLatestPagesSnapshot(jobId: String): List<ReconstructedPage> {
+    private suspend fun getLatestPagesSnapshot(jobId: String, totalPages: Int): List<ReconstructedPage> {
         val state = selectedJobPagesState.value
-        if (jobId == _selectedJobId.value && state is UiState.Success && state.data.isNotEmpty()) {
-            return state.data
-        }
-        return repository.fetchJobPagesOnce(currentUserId, jobId)
+        val cachedPages = if (jobId == _selectedJobId.value && state is UiState.Success) state.data else emptyList()
+        // The StateFlow listener may lag behind writes made by the current batch.
+        // Prefer fresh repository records so stale PENDING/PROCESSING rows cannot win.
+        val fetchedPages = repository.fetchJobPagesOnce(currentUserId, jobId)
+        return mergePageSnapshots(cachedPages, fetchedPages, totalPages)
     }
 
     private suspend fun updateJobStats(
