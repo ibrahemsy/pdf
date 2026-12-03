@@ -251,6 +251,13 @@ class DocumentPipelineAcceptanceTest {
                     imageCropFile = cropFile.name
                 ),
                 PageBlock(
+                    blockId = "mix_img_2",
+                    blockType = BlockType.IMAGE_REGION.name,
+                    text = "الشكل التوضيحي 2",
+                    rtl = true,
+                    imageCropFile = cropFile.name
+                ),
+                PageBlock(
                     blockId = "mix_tbl",
                     blockType = BlockType.TABLE.name,
                     rtl = true,
@@ -272,6 +279,9 @@ class DocumentPipelineAcceptanceTest {
         assertTrue(entries.contains("word/media/image1.png"))
         val xml = readZipEntryText(outDocx, "word/document.xml")
         assertTrue(xml.contains("<w:drawing>"))
+        val drawingIds = Regex("""<wp:docPr id="(\\d+)"""").findAll(xml).map { it.groupValues[1] }.toList()
+        assertEquals(2, drawingIds.size)
+        assertEquals(2, drawingIds.distinct().size)
         assertTrue(xml.contains("<w:tbl>"))
         assertTrue(xml.contains("تقرير مدمج بالصور والجداول"))
         assertFalse(xml.contains("backgroundImage"))
