@@ -360,15 +360,16 @@ class ConversionViewModel(
         activeJobCoroutines[job.id]?.cancel()
         activeJobCoroutines.remove(job.id)
         viewModelScope.launch {
-            val completed = pages.filter {
+            val validPages = pages.filter { it.pageIndex in 0 until totalPages.toLong() }
+            val completed = validPages.filter {
                 it.resolvedStatus() == PageStatus.COMPLETED || it.resolvedStatus() == PageStatus.NEEDS_REVIEW
             }.map { it.pageIndex.toInt() }
-            val failed = pages.filter { it.resolvedStatus() == PageStatus.FAILED }.map { it.pageIndex.toInt() }
+            val failed = validPages.filter { it.resolvedStatus() == PageStatus.FAILED }.map { it.pageIndex.toInt() }
             localStorage.saveCheckpoint(
                 job.localFolderId,
                 JobCheckpoint(job.id, job.title, totalPages, completed, failed, paused = true)
             )
-            updateJobStats(job.id, pages, forceStatus = JobStatus.PAUSED)
+            updateJobStats(job.id, validPages, forceStatus = JobStatus.PAUSED)
             _statusMessage.value = "تم إيقاف المعالجة مؤقتاً وحفظ التقدم."
         }
     }
@@ -389,15 +390,14 @@ class ConversionViewModel(
     }
 
     fun retryFailedPages(job: ConversionJob, pages: List<ReconstructedPage>) {
-        val failedIndices = pages
-            .filter { it.resolvedStatus() == PageStatus.FAILED }
+        val totalPages = validatedPageCount(job, "إعادة معالجة الصفحات") ?: return
+        val validFailedIndices = pages
+            .filter { it.pageIndex in 0 until totalPages.toLong() && it.resolvedStatus() == PageStatus.FAILED }
             .map { it.pageIndex.toInt() }
-        if (failedIndices.isEmpty()) {
-            _statusMessage.value = "لا توجد صفحات فاشلة لإعادة معالجتها."
+        if (validFailedIndices.isEmpty()) {
+            _statusMessage.value = "لا توجد صفحات فاشلة صالحة لإعادة معالجتها."
             return
         }
-        val totalPages = validatedPageCount(job, "إعادة معالجة الصفحات") ?: return
-        val validFailedIndices = failedIndices.filter { it in 0 until totalPages }
         if (validFailedIndices.isEmpty()) {
             _errorMessage.value = "لا توجد أرقام صفحات صالحة لإعادة المعالجة."
             return
@@ -420,6 +420,15 @@ class ConversionViewModel(
             return null
         }
         return job.totalPages.toInt()
+    }
+
+    private fun validatedPageIndex(job: ConversionJob, page: ReconstructedPage, action: String): Int? {
+        val totalPages = validatedPageCount(job, action) ?: return null
+        if (page.pageIndex !in 0 until totalPages.toLong()) {
+            _errorMessage.value = "لا يمكن $action: رقم الصفحة خارج نطاق المستند."
+            return null
+        }
+        return page.pageIndex.toInt()
     }
 
     private fun startJobProcessing(
@@ -791,6 +800,7 @@ class ConversionViewModel(
         footerText: String?,
         pageNumberText: String?
     ) {
+        val safePageIndex = validatedPageIndex(job, page, "حفظ تعديلات الصفحة") ?: return
         viewModelScope.launch {
             val stillNeedsReview = tokens.any { !it.resolved } ||
                 page.lostElements.isNotEmpty() ||
@@ -798,7 +808,7 @@ class ConversionViewModel(
             val nextStatus = if (stillNeedsReview) PageStatus.NEEDS_REVIEW else PageStatus.COMPLETED
             val res = repository.updatePageContent(
                 jobId = job.id,
-                pageId = pageDocId(page.pageIndex.toInt()),
+                pageId = pageDocId(safePageIndex),
                 status = nextStatus,
                 rtlLayout = rtlLayout,
                 headerText = headerText,
@@ -816,6 +826,7 @@ class ConversionViewModel(
     }
 
     fun proofreadCurrentPage(job: ConversionJob, page: ReconstructedPage) {
+        val safePageIndex = validatedPageIndex(job, page, "تدقيق الصفحة") ?: return
         viewModelScope.launch {
             _isProofreading.value = true
             try {
@@ -827,7 +838,7 @@ class ConversionViewModel(
                     val merged = page.uncertainTokens + suggestions.filter { it.word !in existingWords }
                     repository.updatePageContent(
                         jobId = job.id,
-                        pageId = pageDocId(page.pageIndex.toInt()),
+                        pageId = pageDocId(safePageIndex),
                         status = PageStatus.NEEDS_REVIEW,
                         rtlLayout = page.rtlLayout,
                         headerText = page.headerText,
