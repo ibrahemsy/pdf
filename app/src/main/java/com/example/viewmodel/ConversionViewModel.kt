@@ -28,6 +28,7 @@ import com.example.vision.PageVisionPreprocessor
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -503,7 +504,7 @@ class ConversionViewModel(
             } finally {
                 // A cancelled predecessor may finish after a replacement job has been registered.
                 // Remove only this coroutine so its cleanup cannot erase the newer active job.
-                activeJobCoroutines.remove(jobId, coroutineJob)
+                currentCoroutineContext()[Job]?.let { activeJobCoroutines.remove(jobId, it) }
             }
         }
         activeJobCoroutines[jobId] = coroutineJob
