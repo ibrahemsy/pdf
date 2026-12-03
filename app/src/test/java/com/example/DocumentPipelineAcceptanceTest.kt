@@ -288,6 +288,38 @@ class DocumentPipelineAcceptanceTest {
     }
 
     @Test
+    fun `PPTX keeps all table rows by creating continuation slides`() = runTest {
+        val rows = (1..10).map { index ->
+            TableRowData(listOf("ROW_$index", "VALUE_$index"))
+        }
+        val page = ReconstructedPage(
+            jobId = "acc_pptx_long_table",
+            pageIndex = 0L,
+            status = PageStatus.COMPLETED.name,
+            blocks = listOf(
+                PageBlock(
+                    blockId = "long_table",
+                    blockType = BlockType.TABLE.name,
+                    tableRows = rows
+                )
+            )
+        )
+
+        val output = File(context.cacheDir, "long_table.pptx")
+        exportEngine.exportDocument("Long Table", listOf(page), ExportFormat.PPTX, output) { null }
+
+        val entries = listZipEntries(output)
+        assertTrue(entries.contains("ppt/slides/slide1.xml"))
+        assertTrue(entries.contains("ppt/slides/slide2.xml"))
+        val firstSlide = readZipEntryText(output, "ppt/slides/slide1.xml")
+        val secondSlide = readZipEntryText(output, "ppt/slides/slide2.xml")
+        assertTrue(firstSlide.contains("ROW_1"))
+        assertTrue(firstSlide.contains("ROW_8"))
+        assertTrue(secondSlide.contains("ROW_9"))
+        assertTrue(secondSlide.contains("ROW_10"))
+    }
+
+    @Test
     fun `blank page does not produce a fabricated deskew angle`() = runTest {
         val blank = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.WHITE)
