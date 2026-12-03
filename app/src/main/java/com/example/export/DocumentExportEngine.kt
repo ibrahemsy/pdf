@@ -591,7 +591,9 @@ class DocumentExportEngine {
                     listOf(block)
                 }
 
-                parts.forEach { part ->
+                parts.forEachIndexed { partIndex, part ->
+                    // Every continuation chunk of an oversized table/chart starts on its own slide.
+                    if (partIndex > 0) flushSlide()
                     val estimatedHeight = when (part.resolvedType()) {
                         BlockType.TABLE, BlockType.CHART_DATA ->
                             if (part.tableRows.isNotEmpty()) part.tableRows.size * 380000L + 180000L else 500000L
