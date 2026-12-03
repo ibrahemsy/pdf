@@ -42,7 +42,29 @@ app/build/outputs/apk/debug/
 
 للتنزيل: افتح تبويب **Actions** في GitHub، واختر تشغيل Android CI ناجحاً، ثم نزّل Artifact باسم `smart-document-debug-apk` واستخرج ملف APK من ZIP.
 
-**تنبيه:** نسخة Debug مخصصة للتجربة وليست إصدار Release موقّعاً للنشر على Google Play. يلزم إعداد مفتاح إصدار حقيقي وسري وبناء Release منفصل قبل النشر.
+**تنبيه:** نسخة Debug مخصصة للتجربة وليست إصدار Release موقّعاً للنشر على Google Play.
+
+## بناء إصدار Release موقّع عبر GitHub Actions
+
+أُضيف سير **Android Release** ليعمل يدوياً فقط، ولا يبدأ تلقائياً عند كل تحديث. قبل تشغيله، افتح إعدادات المستودع **Settings → Secrets and variables → Actions** وأضف الأسرار التالية:
+
+| اسم السر | المحتوى |
+|---|---|
+| `KEYSTORE_BASE64` | ملف رفع Android keystore بصيغة Base64 |
+| `STORE_PASSWORD` | كلمة مرور keystore |
+| `KEY_PASSWORD` | كلمة مرور المفتاح |
+| `GOOGLE_SERVICES_JSON_BASE64` | محتوى ملف Firebase الحقيقي `app/google-services.json` بعد ترميزه Base64 |
+
+يجب أن يحتوي ملف keystore على alias باسم `upload`، لأن إعداد توقيع Release في Gradle يستخدم هذا الاسم. احتفظ بنسخة احتياطية آمنة من ملف keystore وكلمات المرور؛ فقدان مفتاح الرفع قد يعقّد تحديث التطبيق المنشور. لا تضع هذه القيم في ملفات المستودع أو في رسائل Actions.
+
+لإنشاء قيمة Base64 محلياً دون تعديل الملف الأصلي:
+
+- Linux/macOS: `base64 -w 0 my-upload-key.jks` (قد يختلف الخيار على macOS؛ يمكن استخدام `base64 my-upload-key.jks | tr -d '\\n'`).
+- PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("my-upload-key.jks"))`.
+
+كرر الأمر لملف `google-services.json`، ثم أضف القيم الناتجة كأسرار في GitHub. بعد ذلك افتح **Actions → Android Release → Run workflow**. يتحقق السير من الأسرار وalias، ويشغّل الاختبارات، ثم يبني APK موقّعاً ويرفعه باسم `smart-document-release-apk`.
+
+لا يمكن تشغيل إصدار Release بنجاح قبل توفير أسرار Firebase والتوقيع الصحيحة. نجاح سير البناء وحده لا يغني عن اختبار التطبيق على أجهزة فعلية أو استكمال متطلبات النشر وسياسات Google Play.
 
 ## اختبارات المعالجة والتصدير
 
