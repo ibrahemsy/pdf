@@ -597,7 +597,7 @@ class DocumentExportEngine {
                             if (part.tableRows.isNotEmpty()) part.tableRows.size * 380000L + 180000L else 500000L
                         BlockType.IMAGE_REGION -> 2350000L
                         else -> {
-                            val lines = (part.text.length / 80).coerceAtLeast(1) + part.text.count { it == '\\n' }
+                            val lines = (part.text.length / 80).coerceAtLeast(1) + part.text.count { it == '\n' }
                             (lines * 340000L).coerceIn(420000L, 1800000L) + 120000L
                         }
                     }
