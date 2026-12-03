@@ -320,6 +320,39 @@ class DocumentPipelineAcceptanceTest {
     }
 
     @Test
+    fun `preprocessor rejects tiny recycled and invalid payload bitmap inputs safely`() = runTest {
+        val tiny = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            assertEquals(null, preprocessor.cropNormalizedRegion(tiny, 0, 0, 1000, 1000))
+        } finally {
+            tiny.recycle()
+        }
+
+        assertEquals(null, preprocessor.cropNormalizedRegion(tiny, 0, 0, 1000, 1000))
+
+        val valid = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        try {
+            var rejectedInvalidLimit = false
+            try {
+                preprocessor.scaleForGeminiPayload(valid, maxLongEdge = 0)
+            } catch (_: IllegalArgumentException) {
+                rejectedInvalidLimit = true
+            }
+            assertTrue("A non-positive payload edge must be rejected", rejectedInvalidLimit)
+        } finally {
+            valid.recycle()
+        }
+
+        var rejectedRecycledBitmap = false
+        try {
+            preprocessor.scaleForGeminiPayload(valid)
+        } catch (_: IllegalArgumentException) {
+            rejectedRecycledBitmap = true
+        }
+        assertTrue("A recycled bitmap must be rejected", rejectedRecycledBitmap)
+    }
+
+    @Test
     fun `blank page does not produce a fabricated deskew angle`() = runTest {
         val blank = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.WHITE)
