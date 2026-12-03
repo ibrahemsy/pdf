@@ -75,6 +75,19 @@ jobs:
           }
           EOF
 
+      # The Android project explicitly signs debug builds with app/debug.keystore.
+      # Generate a disposable CI-only key rather than committing a signing key.
+      - name: Generate CI debug keystore
+        shell: bash
+        run: |
+          keytool -genkeypair -noprompt \
+            -keystore app/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
       - name: Run unit and acceptance tests
         run: gradle --no-daemon --stacktrace testDebugUnitTest
 
