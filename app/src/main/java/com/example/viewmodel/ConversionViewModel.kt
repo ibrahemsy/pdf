@@ -392,14 +392,13 @@ class ConversionViewModel(
     fun retryFailedPages(job: ConversionJob, pages: List<ReconstructedPage>) {
         val totalPages = validatedPageCount(job, "إعادة معالجة الصفحات") ?: return
         val validFailedIndices = pages
+            .asSequence()
             .filter { it.pageIndex in 0 until totalPages.toLong() && it.resolvedStatus() == PageStatus.FAILED }
             .map { it.pageIndex.toInt() }
+            .distinct()
+            .toList()
         if (validFailedIndices.isEmpty()) {
             _statusMessage.value = "لا توجد صفحات فاشلة صالحة لإعادة معالجتها."
-            return
-        }
-        if (validFailedIndices.isEmpty()) {
-            _errorMessage.value = "لا توجد أرقام صفحات صالحة لإعادة المعالجة."
             return
         }
         startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = validFailedIndices)
