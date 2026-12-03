@@ -35,16 +35,18 @@ class PageVisionPreprocessor {
 
     suspend fun renderPdfPage(pdfFile: File, pageIndex: Int, maxLongEdge: Int = 1800): Bitmap =
         withContext(Dispatchers.IO) {
+            require(maxLongEdge > 0) { "maxLongEdge must be positive" }
             ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
                     require(pageIndex in 0 until renderer.pageCount) {
                         "رقم الصفحة خارج النطاق: $pageIndex"
                     }
                     renderer.openPage(pageIndex).use { page ->
+                        val longestEdge = maxOf(page.width, page.height).coerceAtLeast(1)
                         val scale = minOf(
-                            maxLongEdge.toFloat() / maxOf(page.width, page.height).toFloat(),
+                            maxLongEdge.toFloat() / longestEdge.toFloat(),
                             2.5f
-                        ).coerceAtLeast(0.1f)
+                        )
                         val width = (page.width * scale).roundToInt().coerceAtLeast(1)
                         val height = (page.height * scale).roundToInt().coerceAtLeast(1)
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -58,6 +60,7 @@ class PageVisionPreprocessor {
 
     suspend fun decodeImageFile(imageFile: File, maxLongEdge: Int = 1800): Bitmap =
         withContext(Dispatchers.IO) {
+            require(maxLongEdge > 0) { "maxLongEdge must be positive" }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(imageFile.absolutePath, bounds)
             val longEdge = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
