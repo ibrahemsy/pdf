@@ -279,7 +279,7 @@ class DocumentPipelineAcceptanceTest {
         assertTrue(entries.contains("word/media/image1.png"))
         val xml = readZipEntryText(outDocx, "word/document.xml")
         assertTrue(xml.contains("<w:drawing>"))
-        val drawingIds = Regex("""<wp:docPr id="(\\d+)"""").findAll(xml).map { it.groupValues[1] }.toList()
+        val drawingIds = Regex("""<wp:docPr id="(\d+)"""").findAll(xml).map { it.groupValues[1] }.toList()
         assertEquals(2, drawingIds.size)
         assertEquals(2, drawingIds.distinct().size)
         assertTrue(xml.contains("<w:tbl>"))
