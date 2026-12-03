@@ -597,9 +597,12 @@ class ConversionViewModel(
                     )
                     if (cropBmp != null) {
                         val cropName = "crop_p${pageIndex}_b${bIdx}.png"
-                        localStorage.saveBitmapPng(localFolderId, cropName, cropBmp)
-                        cropBmp.recycle()
-                        blk.copy(imageCropFile = cropName)
+                        try {
+                            localStorage.saveBitmapPng(localFolderId, cropName, cropBmp)
+                            blk.copy(imageCropFile = cropName)
+                        } finally {
+                            if (!cropBmp.isRecycled) cropBmp.recycle()
+                        }
                     } else blk
                 } else blk
             }
