@@ -410,17 +410,17 @@ class ConversionViewModel(
             val parallelism = userProfile.value.parallelPages.toInt().coerceIn(1, 4)
             val semaphore = Semaphore(parallelism)
 
-            repository.updateJobProgress(
-                jobId = jobId,
-                processedPages = (totalPages - targetIndices.size).toLong().coerceAtLeast(0L),
-                failedPages = 0L,
-                status = JobStatus.PROCESSING,
-                detectedLanguages = emptyList(),
-                averageConfidence = 0.0,
-                reviewItemCount = 0L
-            )
-
             try {
+                repository.updateJobProgress(
+                    jobId = jobId,
+                    processedPages = (totalPages - targetIndices.size).toLong().coerceAtLeast(0L),
+                    failedPages = 0L,
+                    status = JobStatus.PROCESSING,
+                    detectedLanguages = emptyList(),
+                    averageConfidence = 0.0,
+                    reviewItemCount = 0L
+                )
+
                 // Chunk large PDFs into batches of 12 pages to stay resilient and persist checkpoints incrementally
                 val batches = targetIndices.chunked(12)
                 for (batch in batches) {
