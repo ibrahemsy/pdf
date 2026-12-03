@@ -119,7 +119,7 @@ class PageVisionPreprocessor {
     ): Bitmap? {
         // Android's coerceIn throws when the bitmap is smaller than the requested bounds.
         // Tiny images cannot produce a useful crop, so reject them without throwing.
-        if (bitmap.width < 16 || bitmap.height < 16 || bitmap.isRecycled) return null
+        if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) return null
 
         val safeLeft = ((left.coerceIn(0, 999) / 1000f) * bitmap.width).roundToInt()
             .coerceIn(0, bitmap.width - 2)
