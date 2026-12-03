@@ -10,6 +10,7 @@ jobs:
   release:
     name: Signed Android release APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -60,11 +61,41 @@ jobs:
         run: |
           keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
 
+      # Match the CI retry policy: transient Maven Central rate limits (HTTP 429)
+      # should not fail an otherwise reproducible signed release build.
       - name: Run unit and acceptance tests
-        run: gradle --no-daemon testDebugUnitTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --stacktrace testDebugUnitTest; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Gradle tests failed; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+              sleep "$delay"
+            fi
+          done
+          echo "::error::Unit and acceptance tests failed after 3 attempts."
+          exit 1
 
       - name: Build signed release APK
-        run: gradle --no-daemon assembleRelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --stacktrace assembleRelease; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Release APK build failed; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+              sleep "$delay"
+            fi
+          done
+          echo "::error::Signed release APK build failed after 3 attempts."
+          exit 1
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
