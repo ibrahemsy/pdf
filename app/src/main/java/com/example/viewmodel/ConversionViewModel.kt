@@ -369,7 +369,7 @@ class ConversionViewModel(
                 job.localFolderId,
                 JobCheckpoint(job.id, job.title, totalPages, completed, failed, paused = true)
             )
-            updateJobStats(job.id, validPages, forceStatus = JobStatus.PAUSED)
+            updateJobStats(job.id, validPages, totalPages, forceStatus = JobStatus.PAUSED)
             _statusMessage.value = "تم إيقاف المعالجة مؤقتاً وحفظ التقدم."
         }
     }
@@ -491,12 +491,12 @@ class ConversionViewModel(
                         localFolderId,
                         JobCheckpoint(jobId, jobTitle, totalPages, completed, failed, paused = pauseFlag.get())
                     )
-                    updateJobStats(jobId, currentPages, forceStatus = if (pauseFlag.get()) JobStatus.PAUSED else JobStatus.PROCESSING)
+                    updateJobStats(jobId, currentPages, totalPages, forceStatus = if (pauseFlag.get()) JobStatus.PAUSED else JobStatus.PROCESSING)
                 }
 
                 if (!pauseFlag.get()) {
                     val finalPages = getLatestPagesSnapshot(jobId)
-                    updateJobStats(jobId, finalPages, forceStatus = null)
+                    updateJobStats(jobId, finalPages, totalPages, forceStatus = null)
                     val avgConf = finalPages.filter { it.confidencePercent > 0 }.map { it.confidencePercent }
                         .average().takeIf { !it.isNaN() } ?: 0.0
                     repository.addHistoryEntry(
@@ -676,27 +676,35 @@ class ConversionViewModel(
     private suspend fun updateJobStats(
         jobId: String,
         pages: List<ReconstructedPage>,
+        totalPages: Int,
         forceStatus: JobStatus?
     ) {
-        if (pages.isEmpty()) return
-        val completedCount = pages.count {
+        val validPages = pages
+            .asSequence()
+            .filter { it.pageIndex in 0 until totalPages.toLong() }
+            .distinctBy { it.pageIndex }
+            .toList()
+        if (validPages.isEmpty()) return
+        val completedCount = validPages.count {
             it.resolvedStatus() == PageStatus.COMPLETED || it.resolvedStatus() == PageStatus.NEEDS_REVIEW
         }.toLong()
-        val failedCount = pages.count { it.resolvedStatus() == PageStatus.FAILED }.toLong()
-        val reviewCount = pages.sumOf { p ->
+        val failedCount = validPages.count { it.resolvedStatus() == PageStatus.FAILED }.toLong()
+        val reviewCount = validPages.sumOf { p ->
             p.uncertainTokens.count { !it.resolved } +
                 p.lostElements.size +
                 p.blocks.count { it.needsReview }
         }.toLong()
-        val langs = pages.flatMap { it.detectedLanguage.split(",") }
+        val langs = validPages.flatMap { it.detectedLanguage.split(",") }
             .map { it.trim() }
             .filter { it.isNotBlank() && it != "unknown" }
             .distinct()
-        val confidences = pages.filter { it.confidencePercent > 0 }.map { it.confidencePercent }
+        val confidences = validPages.filter { it.confidencePercent > 0 }.map { it.confidencePercent }
         val avgConfidence = if (confidences.isNotEmpty()) confidences.average() else 0.0
 
+        val accountedPages = completedCount + failedCount
         val derivedStatus = forceStatus ?: when {
-            failedCount == pages.size.toLong() -> JobStatus.FAILED
+            failedCount == totalPages.toLong() -> JobStatus.FAILED
+            accountedPages < totalPages.toLong() -> JobStatus.PROCESSING
             failedCount > 0L || reviewCount > 0L -> JobStatus.NEEDS_REVIEW
             else -> JobStatus.COMPLETED
         }
