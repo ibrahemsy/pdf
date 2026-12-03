@@ -371,6 +371,24 @@ class DocumentPipelineAcceptanceTest {
         }
     }
 
+    @Test
+    fun `fresh page snapshot wins over stale cache and invalid duplicate indices are filtered`() {
+        val cached = listOf(
+            ReconstructedPage(jobId = "snapshot", pageIndex = 0L, status = PageStatus.PENDING.name),
+            ReconstructedPage(jobId = "snapshot", pageIndex = 8L, status = PageStatus.COMPLETED.name)
+        )
+        val fetched = listOf(
+            ReconstructedPage(jobId = "snapshot", pageIndex = 1L, status = PageStatus.FAILED.name),
+            ReconstructedPage(jobId = "snapshot", pageIndex = 0L, status = PageStatus.COMPLETED.name),
+            ReconstructedPage(jobId = "snapshot", pageIndex = 1L, status = PageStatus.COMPLETED.name)
+        )
+
+        val merged = mergePageSnapshots(cached, fetched, totalPages = 2)
+
+        assertEquals(listOf(0L, 1L), merged.map { it.pageIndex })
+        assertEquals(PageStatus.COMPLETED.name, merged[0].status)
+        assertEquals(PageStatus.COMPLETED.name, merged[1].status)
+    }
     private fun readZipEntryText(zipFile: File, entryName: String): String {
         ZipInputStream(zipFile.inputStream()).use { zis ->
             var entry = zis.nextEntry
