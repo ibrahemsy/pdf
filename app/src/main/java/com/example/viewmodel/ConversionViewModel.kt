@@ -27,6 +27,7 @@ import com.example.vision.GeminiVisionOcrEngine
 import com.example.vision.PageVisionPreprocessor
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -161,14 +162,17 @@ class ConversionViewModel(
                     if ((status == JobStatus.QUEUED || status == JobStatus.PROCESSING) && !isRunning) {
                         val pauseFlag = pauseFlags[job.id]
                         if (pauseFlag?.get() != true) {
+                            val totalPages = validatedPageCount(job, "استئناف المعالجة") ?: continue
                             val pages = runCatching { repository.fetchJobPagesOnce(currentUserId, job.id) }.getOrDefault(emptyList())
                             val pendingOrFailed = pages.filter {
-                                it.resolvedStatus() == PageStatus.PENDING ||
-                                    it.resolvedStatus() == PageStatus.FAILED ||
-                                    it.resolvedStatus() == PageStatus.PROCESSING
+                                it.pageIndex in 0 until totalPages.toLong() && (
+                                    it.resolvedStatus() == PageStatus.PENDING ||
+                                        it.resolvedStatus() == PageStatus.FAILED ||
+                                        it.resolvedStatus() == PageStatus.PROCESSING
+                                    )
                             }.map { it.pageIndex.toInt() }
-                            val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until job.totalPages.toInt()).toList()
-                            startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = indices)
+                            val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until totalPages).toList()
+                            startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = indices)
                         }
                     }
                 }
@@ -350,6 +354,7 @@ class ConversionViewModel(
     }
 
     fun pauseJob(job: ConversionJob, pages: List<ReconstructedPage>) {
+        val totalPages = validatedPageCount(job, "إيقاف المهمة وحفظ تقدمها") ?: return
         pauseFlags.getOrPut(job.id) { AtomicBoolean(false) }.set(true)
         activeJobCoroutines[job.id]?.cancel()
         activeJobCoroutines.remove(job.id)
@@ -360,7 +365,7 @@ class ConversionViewModel(
             val failed = pages.filter { it.resolvedStatus() == PageStatus.FAILED }.map { it.pageIndex.toInt() }
             localStorage.saveCheckpoint(
                 job.localFolderId,
-                JobCheckpoint(job.id, job.title, job.totalPages.toInt(), completed, failed, paused = true)
+                JobCheckpoint(job.id, job.title, totalPages, completed, failed, paused = true)
             )
             updateJobStats(job.id, pages, forceStatus = JobStatus.PAUSED)
             _statusMessage.value = "تم إيقاف المعالجة مؤقتاً وحفظ التقدم."
@@ -368,15 +373,18 @@ class ConversionViewModel(
     }
 
     fun resumeJob(job: ConversionJob, pages: List<ReconstructedPage>) {
+        val totalPages = validatedPageCount(job, "استئناف المعالجة") ?: return
         val pendingOrFailed = pages
             .filter {
-                it.resolvedStatus() == PageStatus.PENDING ||
-                    it.resolvedStatus() == PageStatus.FAILED ||
-                    it.resolvedStatus() == PageStatus.PROCESSING
+                it.pageIndex in 0 until totalPages.toLong() && (
+                    it.resolvedStatus() == PageStatus.PENDING ||
+                        it.resolvedStatus() == PageStatus.FAILED ||
+                        it.resolvedStatus() == PageStatus.PROCESSING
+                    )
             }
             .map { it.pageIndex.toInt() }
-        val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until job.totalPages.toInt()).toList()
-        startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = indices)
+        val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until totalPages).toList()
+        startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = indices)
     }
 
     fun retryFailedPages(job: ConversionJob, pages: List<ReconstructedPage>) {
@@ -387,11 +395,30 @@ class ConversionViewModel(
             _statusMessage.value = "لا توجد صفحات فاشلة لإعادة معالجتها."
             return
         }
-        startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = failedIndices)
+        val totalPages = validatedPageCount(job, "إعادة معالجة الصفحات") ?: return
+        val validFailedIndices = failedIndices.filter { it in 0 until totalPages }
+        if (validFailedIndices.isEmpty()) {
+            _errorMessage.value = "لا توجد أرقام صفحات صالحة لإعادة المعالجة."
+            return
+        }
+        startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = validFailedIndices)
     }
 
     fun reprocessSinglePage(job: ConversionJob, pageIndex: Int) {
-        startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = listOf(pageIndex))
+        val totalPages = validatedPageCount(job, "إعادة معالجة الصفحة") ?: return
+        if (pageIndex !in 0 until totalPages) {
+            _errorMessage.value = "رقم الصفحة خارج نطاق المستند."
+            return
+        }
+        startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = listOf(pageIndex))
+    }
+
+    private fun validatedPageCount(job: ConversionJob, action: String): Int? {
+        if (job.totalPages !in 1L..Int.MAX_VALUE.toLong()) {
+            _errorMessage.value = "لا يمكن $action: عدد صفحات المستند غير صالح (${job.totalPages})."
+            return null
+        }
+        return job.totalPages.toInt()
     }
 
     private fun startJobProcessing(
@@ -405,7 +432,8 @@ class ConversionViewModel(
         val pauseFlag = pauseFlags.getOrPut(jobId) { AtomicBoolean(false) }
         pauseFlag.set(false)
 
-        val coroutineJob = viewModelScope.launch {
+        // Lazy start guarantees the job reference is registered before the coroutine can reach finally.
+        val coroutineJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val targetIndices = onlyIndices ?: (0 until totalPages).toList()
             val parallelism = userProfile.value.parallelPages.toInt().coerceIn(1, 4)
             val semaphore = Semaphore(parallelism)
@@ -479,6 +507,7 @@ class ConversionViewModel(
             }
         }
         activeJobCoroutines[jobId] = coroutineJob
+        coroutineJob.start()
     }
 
     private suspend fun processSinglePage(jobId: String, localFolderId: String, pageIndex: Int) {
