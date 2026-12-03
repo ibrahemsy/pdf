@@ -176,7 +176,7 @@ class DocumentExportEngine {
                             if (rId != null) {
                                 val f = mediaEntries.firstOrNull { it.first == rId }?.second
                                 val (cx, cy) = computeImageEmuDimensions(f)
-                                val drawingId = rId.removePrefix("rId").toIntOrNull() ?: 1
+                                val drawingId = rId.removePrefix("rIdImg").toIntOrNull() ?: 1
                                 appendDocxImage(rId, cx, cy, block.text.ifBlank { "Extracted Image" }, drawingId)
                             }
                             if (block.text.isNotBlank()) {
