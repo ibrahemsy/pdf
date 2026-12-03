@@ -287,6 +287,25 @@ class DocumentPipelineAcceptanceTest {
         assertFalse(xml.contains("backgroundImage"))
     }
 
+    @Test
+    fun `blank page does not produce a fabricated deskew angle`() = runTest {
+        val blank = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        try {
+            val prepared = preprocessor.preprocessPage(
+                sourceBitmap = blank,
+                autoDeskew = true,
+                autoEnhance = false
+            )
+            assertEquals(0.0, prepared.skewAngleDegrees, 0.0)
+            prepared.deskewedColorBitmap.recycle()
+            prepared.ocrBitmap.recycle()
+        } finally {
+            blank.recycle()
+        }
+    }
+
     private fun readZipEntryText(zipFile: File, entryName: String): String {
         ZipInputStream(zipFile.inputStream()).use { zis ->
             var entry = zis.nextEntry
