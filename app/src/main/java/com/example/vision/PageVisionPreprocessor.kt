@@ -44,7 +44,7 @@ class PageVisionPreprocessor {
                         val scale = minOf(
                             maxLongEdge.toFloat() / maxOf(page.width, page.height).toFloat(),
                             2.5f
-                        ).coerceAtLeast(1.0f)
+                        ).coerceAtLeast(0.1f)
                         val width = (page.width * scale).roundToInt().coerceAtLeast(1)
                         val height = (page.height * scale).roundToInt().coerceAtLeast(1)
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -71,7 +71,9 @@ class PageVisionPreprocessor {
             }
             val raw = BitmapFactory.decodeFile(imageFile.absolutePath, opts)
                 ?: error("تعذر فك تشفير الصورة: ${imageFile.name}")
-            scaleDownIfNeeded(raw, maxLongEdge)
+            val scaled = scaleDownIfNeeded(raw, maxLongEdge)
+            if (scaled !== raw) raw.recycle()
+            scaled
         }
 
     suspend fun preprocessPage(
@@ -147,67 +149,78 @@ class PageVisionPreprocessor {
         val ratio = targetWidth.toFloat() / bitmap.width.coerceAtLeast(1).toFloat()
         val targetHeight = (bitmap.height * ratio).roundToInt().coerceIn(80, 480)
         val small = Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
-        val pixels = IntArray(targetWidth * targetHeight)
-        small.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
 
-        // Compute average luminance to adaptively threshold dark ink pixels
-        var lumSum = 0L
-        val lum = IntArray(pixels.size)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val l = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
-            lum[i] = l
-            lumSum += l
-        }
-        val threshold = ((lumSum / pixels.size.coerceAtLeast(1)) * 0.82).toInt().coerceIn(40, 210)
+        try {
+            val pixels = IntArray(targetWidth * targetHeight)
+            small.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
 
-        var bestAngle = 0.0
-        var bestVariance = -1.0
-        val cx = targetWidth / 2.0
-        val cy = targetHeight / 2.0
+            var lumSum = 0L
+            val lum = IntArray(pixels.size)
+            for (i in pixels.indices) {
+                val c = pixels[i]
+                val l = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+                lum[i] = l
+                lumSum += l
+            }
 
-        var angle = -5.0
-        while (angle <= 5.01) {
-            val rad = Math.toRadians(angle)
-            val sinA = sin(rad)
-            val cosA = cos(rad)
-            val rowCounts = IntArray(targetHeight)
-
-            var y = 0
-            while (y < targetHeight) {
-                var x = 0
-                val rowOffset = y * targetWidth
-                while (x < targetWidth) {
-                    if (lum[rowOffset + x] < threshold) {
-                        val ry = ((x - cx) * sinA + (y - cy) * cosA + cy).roundToInt()
-                        if (ry in 0 until targetHeight) {
-                            rowCounts[ry]++
-                        }
-                    }
-                    x += 2
+            val threshold = ((lumSum / pixels.size.coerceAtLeast(1)) * 0.82).toInt().coerceIn(40, 210)
+            var inkCount = 0
+            var sampledCount = 0
+            for (y in 0 until targetHeight step 2) {
+                for (x in 0 until targetWidth step 2) {
+                    sampledCount++
+                    if (lum[y * targetWidth + x] < threshold) inkCount++
                 }
-                y += 2
             }
 
-            var mean = 0.0
-            for (count in rowCounts) mean += count
-            mean /= targetHeight.toDouble()
+            // Blank pages, near-solid images, and sparse noise do not provide a reliable text-line signal.
+            if (inkCount < 20 || inkCount > sampledCount * 0.75) return 0.0
 
-            var variance = 0.0
-            for (count in rowCounts) {
-                val diff = count - mean
-                variance += diff * diff
+            var bestAngle = 0.0
+            var bestVariance = -1.0
+            val cx = targetWidth / 2.0
+            val cy = targetHeight / 2.0
+
+            var angle = -5.0
+            while (angle <= 5.01) {
+                val rad = Math.toRadians(angle)
+                val sinA = sin(rad)
+                val cosA = cos(rad)
+                val rowCounts = IntArray(targetHeight)
+
+                var y = 0
+                while (y < targetHeight) {
+                    var x = 0
+                    val rowOffset = y * targetWidth
+                    while (x < targetWidth) {
+                        if (lum[rowOffset + x] < threshold) {
+                            val ry = ((x - cx) * sinA + (y - cy) * cosA + cy).roundToInt()
+                            if (ry in 0 until targetHeight) rowCounts[ry]++
+                        }
+                        x += 2
+                    }
+                    y += 2
+                }
+
+                val mean = rowCounts.sum().toDouble() / targetHeight.toDouble()
+                var variance = 0.0
+                for (count in rowCounts) {
+                    val diff = count - mean
+                    variance += diff * diff
+                }
+
+                if (variance > bestVariance) {
+                    bestVariance = variance
+                    bestAngle = angle
+                }
+                angle += 0.5
             }
 
-            if (variance > bestVariance) {
-                bestVariance = variance
-                bestAngle = angle
-            }
-            angle += 0.5
+            if (bestVariance <= 0.0) return 0.0
+            return (bestAngle * 10.0).roundToInt() / 10.0
+        } finally {
+            if (small !== bitmap) small.recycle()
         }
-
-        if (small != bitmap) small.recycle()
-        return (bestAngle * 10.0).roundToInt() / 10.0
     }
 
     /**
