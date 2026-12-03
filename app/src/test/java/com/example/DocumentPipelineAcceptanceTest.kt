@@ -16,6 +16,7 @@ import com.example.model.PageStatus
 import com.example.model.ReconstructedPage
 import com.example.model.TableRowData
 import com.example.vision.PageVisionPreprocessor
+import com.example.viewmodel.mergePageSnapshots
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
