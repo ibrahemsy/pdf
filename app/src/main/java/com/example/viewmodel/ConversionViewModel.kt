@@ -473,7 +473,9 @@ class ConversionViewModel(
                 Log.e(TAG, "Batch processing failed", e)
                 _errorMessage.value = e.localizedMessage ?: "حدث خطأ أثناء معالجة الصفحات"
             } finally {
-                activeJobCoroutines.remove(jobId)
+                // A cancelled predecessor may finish after a replacement job has been registered.
+                // Remove only this coroutine so its cleanup cannot erase the newer active job.
+                activeJobCoroutines.remove(jobId, coroutineJob)
             }
         }
         activeJobCoroutines[jobId] = coroutineJob
