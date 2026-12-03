@@ -820,12 +820,31 @@ class ConversionViewModel(
         viewModelScope.launch {
             _exportState.value = ExportUiState.Generating(format)
             try {
+                val expectedPageCount = job.totalPages.coerceIn(1L, 1000L).toInt()
+                require(pages.size == expectedPageCount) {
+                    "لا يمكن التصدير: عدد الصفحات المحمّلة (${pages.size}) لا يطابق العدد المتوقع ($expectedPageCount)."
+                }
+                val orderedPages = pages.sortedBy { it.pageIndex }
+                require(orderedPages.map { it.pageIndex }.distinct().size == expectedPageCount &&
+                    orderedPages.map { it.pageIndex } == (0 until expectedPageCount).map { it.toLong() }) {
+                    "لا يمكن التصدير: توجد صفحات مفقودة أو مكررة."
+                }
+                val incompletePages = orderedPages.filter {
+                    it.resolvedStatus() == PageStatus.PENDING ||
+                        it.resolvedStatus() == PageStatus.PROCESSING ||
+                        it.resolvedStatus() == PageStatus.FAILED
+                }
+                require(incompletePages.isEmpty()) {
+                    "لا يمكن التصدير: يجب إكمال معالجة جميع الصفحات أولاً. الصفحات غير المكتملة: " +
+                        incompletePages.joinToString { (it.pageIndex + 1L).toString() }
+                }
+
                 val safeTitle = job.title.replace(Regex("[^\\p{L}\\p{N}_\\-]"), "_").ifBlank { "document" }
                 val fileName = "${safeTitle}_${System.currentTimeMillis()}.${format.extension}"
                 val outFile = localStorage.exportFile(fileName)
                 exportEngine.exportDocument(
                     title = job.title,
-                    pages = pages,
+                    pages = orderedPages,
                     format = format,
                     outputFile = outFile,
                     resolveCropFile = { cropName ->
@@ -840,7 +859,7 @@ class ConversionViewModel(
                         jobId = job.id,
                         jobTitle = job.title,
                         action = HistoryAction.EXPORTED.name,
-                        pageCount = pages.size.toLong(),
+                        pageCount = orderedPages.size.toLong(),
                         averageConfidence = job.averageConfidence,
                         exportFormat = format.name,
                         exportedFileName = fileName
