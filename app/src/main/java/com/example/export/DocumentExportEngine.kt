@@ -176,7 +176,8 @@ class DocumentExportEngine {
                             if (rId != null) {
                                 val f = mediaEntries.firstOrNull { it.first == rId }?.second
                                 val (cx, cy) = computeImageEmuDimensions(f)
-                                appendDocxImage(rId, cx, cy, block.text.ifBlank { "Extracted Image" })
+                                val drawingId = rId.removePrefix("rId").toIntOrNull() ?: 1
+                                appendDocxImage(rId, cx, cy, block.text.ifBlank { "Extracted Image" }, drawingId)
                             }
                             if (block.text.isNotBlank()) {
                                 appendDocxParagraph(
@@ -384,17 +385,18 @@ class DocumentExportEngine {
         rId: String,
         cx: Long,
         cy: Long,
-        description: String
+        description: String,
+        drawingId: Int
     ) {
         val safeDesc = escapeXml(description.take(120))
         append(
             """<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>
             <wp:inline distT="0" distB="0" distL="0" distR="0">
               <wp:extent cx="$cx" cy="$cy"/>
-              <wp:docPr id="1" name="$safeDesc"/>
+              <wp:docPr id="$drawingId" name="$safeDesc"/>
               <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
                 <pic:pic>
-                  <pic:nvPicPr><pic:cNvPr id="0" name="$safeDesc"/><pic:cNvPicPr/></pic:nvPicPr>
+                  <pic:nvPicPr><pic:cNvPr id="$drawingId" name="$safeDesc"/><pic:cNvPicPr/></pic:nvPicPr>
                   <pic:blipFill><a:blip r:embed="$rId"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
                   <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$cx" cy="$cy"/></a:xfrm>
                   <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
