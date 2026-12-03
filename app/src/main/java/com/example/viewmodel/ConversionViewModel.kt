@@ -820,7 +820,10 @@ class ConversionViewModel(
         viewModelScope.launch {
             _exportState.value = ExportUiState.Generating(format)
             try {
-                val expectedPageCount = job.totalPages.coerceIn(1L, 1000L).toInt()
+                require(job.totalPages in 1L..Int.MAX_VALUE.toLong()) {
+                    "لا يمكن التصدير: عدد صفحات المستند غير صالح (${job.totalPages})."
+                }
+                val expectedPageCount = job.totalPages.toInt()
                 require(pages.size == expectedPageCount) {
                     "لا يمكن التصدير: عدد الصفحات المحمّلة (${pages.size}) لا يطابق العدد المتوقع ($expectedPageCount)."
                 }
