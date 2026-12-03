@@ -443,7 +443,12 @@ class ConversionViewModel(
 
         // Lazy start guarantees the job reference is registered before the coroutine can reach finally.
         val coroutineJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            val targetIndices = onlyIndices ?: (0 until totalPages).toList()
+            val targetIndices = onlyIndices
+                ?.asSequence()
+                ?.filter { it in 0 until totalPages }
+                ?.distinct()
+                ?.toList()
+                ?: (0 until totalPages).toList()
             val parallelism = userProfile.value.parallelPages.toInt().coerceIn(1, 4)
             val semaphore = Semaphore(parallelism)
 
@@ -477,8 +482,11 @@ class ConversionViewModel(
                     val currentPages = getLatestPagesSnapshot(jobId)
                     val completed = currentPages.filter {
                         it.resolvedStatus() == PageStatus.COMPLETED || it.resolvedStatus() == PageStatus.NEEDS_REVIEW
+                    }.filter { it.pageIndex in 0 until totalPages.toLong() }
+                        .map { it.pageIndex.toInt() }
+                    val failed = currentPages.filter {
+                        it.pageIndex in 0 until totalPages.toLong() && it.resolvedStatus() == PageStatus.FAILED
                     }.map { it.pageIndex.toInt() }
-                    val failed = currentPages.filter { it.resolvedStatus() == PageStatus.FAILED }.map { it.pageIndex.toInt() }
                     localStorage.saveCheckpoint(
                         localFolderId,
                         JobCheckpoint(jobId, jobTitle, totalPages, completed, failed, paused = pauseFlag.get())
