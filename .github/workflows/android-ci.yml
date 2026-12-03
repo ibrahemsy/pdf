@@ -75,7 +75,7 @@ jobs:
           }
           EOF
 
-      # The Android project explicitly signs debug builds with app/debug.keystore.
+      # The Android project explicitly signs debug builds with the root-level debug.keystore.
       # Generate a disposable CI-only key rather than committing a signing key.
       - name: Generate CI debug keystore
         shell: bash
