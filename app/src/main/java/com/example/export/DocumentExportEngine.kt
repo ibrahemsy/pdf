@@ -176,7 +176,8 @@ class DocumentExportEngine {
                             if (rId != null) {
                                 val f = mediaEntries.firstOrNull { it.first == rId }?.second
                                 val (cx, cy) = computeImageEmuDimensions(f)
-                                appendDocxImage(rId, cx, cy, block.text.ifBlank { "Extracted Image" })
+                                val drawingId = rId.removePrefix("rIdImg").toIntOrNull() ?: 1
+                                appendDocxImage(rId, cx, cy, block.text.ifBlank { "Extracted Image" }, drawingId)
                             }
                             if (block.text.isNotBlank()) {
                                 appendDocxParagraph(
@@ -384,17 +385,18 @@ class DocumentExportEngine {
         rId: String,
         cx: Long,
         cy: Long,
-        description: String
+        description: String,
+        drawingId: Int
     ) {
         val safeDesc = escapeXml(description.take(120))
         append(
             """<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>
             <wp:inline distT="0" distB="0" distL="0" distR="0">
               <wp:extent cx="$cx" cy="$cy"/>
-              <wp:docPr id="1" name="$safeDesc"/>
+              <wp:docPr id="$drawingId" name="$safeDesc"/>
               <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
                 <pic:pic>
-                  <pic:nvPicPr><pic:cNvPr id="0" name="$safeDesc"/><pic:cNvPicPr/></pic:nvPicPr>
+                  <pic:nvPicPr><pic:cNvPr id="$drawingId" name="$safeDesc"/><pic:cNvPicPr/></pic:nvPicPr>
                   <pic:blipFill><a:blip r:embed="$rId"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
                   <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$cx" cy="$cy"/></a:xfrm>
                   <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
@@ -556,7 +558,63 @@ class DocumentExportEngine {
         val slideRelsList = mutableListOf<String>()
         val slideXmlList = mutableListOf<String>()
 
-        pages.forEachIndexed { pIdx, page ->
+        // Expand long tables and dense pages into continuation slides instead of silently truncating content.
+        val slidePages = mutableListOf<ReconstructedPage>()
+        pages.forEach { sourcePage ->
+            val titleBlock = sourcePage.blocks.firstOrNull {
+                it.resolvedType() in setOf(BlockType.HEADING_1, BlockType.HEADING_2)
+            }
+            val contentBlocks = sourcePage.blocks.filter { it != titleBlock }
+            var currentBlocks = mutableListOf<com.example.model.PageBlock>()
+            var estimatedY = 980000L
+
+            fun flushSlide() {
+                slidePages.add(sourcePage.copy(blocks = listOfNotNull(titleBlock) + currentBlocks))
+                currentBlocks = mutableListOf()
+                estimatedY = 980000L
+            }
+
+            contentBlocks.forEach { block ->
+                val parts = if (
+                    block.resolvedType() in setOf(BlockType.TABLE, BlockType.CHART_DATA) &&
+                    block.tableRows.size > 8
+                ) {
+                    block.tableRows.chunked(8).mapIndexed { partIndex, rows ->
+                        block.copy(
+                            blockId = "${block.blockId}_part_${partIndex + 1}",
+                            tableRows = rows,
+                            chartSeriesTitle = if (partIndex == 0) block.chartSeriesTitle
+                                else "${block.chartSeriesTitle.ifBlank { "جدول" }} (تابع)"
+                        )
+                    }
+                } else {
+                    listOf(block)
+                }
+
+                parts.forEachIndexed { partIndex, part ->
+                    // Every continuation chunk of an oversized table/chart starts on its own slide.
+                    if (partIndex > 0) flushSlide()
+                    val estimatedHeight = when (part.resolvedType()) {
+                        BlockType.TABLE, BlockType.CHART_DATA ->
+                            if (part.tableRows.isNotEmpty()) part.tableRows.size * 380000L + 180000L else 500000L
+                        BlockType.IMAGE_REGION -> 2350000L
+                        else -> {
+                            val lines = (part.text.length / 80).coerceAtLeast(1) + part.text.count { it == '\n' }
+                            (lines * 340000L).coerceIn(420000L, 1800000L) + 120000L
+                        }
+                    }
+                    if (currentBlocks.isNotEmpty() && estimatedY + estimatedHeight > 6100000L) {
+                        flushSlide()
+                    }
+                    currentBlocks.add(part)
+                    estimatedY += estimatedHeight
+                }
+            }
+
+            if (currentBlocks.isNotEmpty() || contentBlocks.isEmpty()) flushSlide()
+        }
+
+        slidePages.forEachIndexed { pIdx, page ->
             val slideNum = pIdx + 1
             val rels = StringBuilder(
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"""
@@ -573,12 +631,11 @@ class DocumentExportEngine {
             yEmu = 980000L
 
             page.blocks.filter { it != titleBlock }.forEach { blk ->
-                if (yEmu > 6100000L) return@forEach
                 when (blk.resolvedType()) {
                     BlockType.TABLE, BlockType.CHART_DATA -> {
                         if (blk.tableRows.isNotEmpty()) {
-                            val rowCount = blk.tableRows.size.coerceAtMost(8)
-                            val hEmu = (rowCount * 380000L).coerceAtMost(2800000L)
+                            val rowCount = blk.tableRows.size
+                            val hEmu = rowCount * 380000L
                             shapes.append(buildPptxTable(shapeId++, 600000L, yEmu, 10992000L, hEmu, blk))
                             yEmu += hEmu + 180000L
                         }
@@ -735,7 +792,7 @@ class DocumentExportEngine {
             append("""<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr${if (block.rtl) """ rtl="1"""" else ""}/><a:tblGrid>""")
             repeat(maxCols) { append("""<a:gridCol w="$colW"/>""") }
             append("</a:tblGrid>")
-            block.tableRows.take(8).forEach { row ->
+            block.tableRows.forEach { row ->
                 append("""<a:tr h="370840">""")
                 for (c in 0 until maxCols) {
                     val cell = row.cells.getOrElse(c) { "" }

@@ -16,6 +16,7 @@ import com.example.model.PageStatus
 import com.example.model.ReconstructedPage
 import com.example.model.TableRowData
 import com.example.vision.PageVisionPreprocessor
+import com.example.viewmodel.mergePageSnapshots
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -251,6 +252,13 @@ class DocumentPipelineAcceptanceTest {
                     imageCropFile = cropFile.name
                 ),
                 PageBlock(
+                    blockId = "mix_img_2",
+                    blockType = BlockType.IMAGE_REGION.name,
+                    text = "الشكل التوضيحي 2",
+                    rtl = true,
+                    imageCropFile = cropFile.name
+                ),
+                PageBlock(
                     blockId = "mix_tbl",
                     blockType = BlockType.TABLE.name,
                     rtl = true,
@@ -272,11 +280,116 @@ class DocumentPipelineAcceptanceTest {
         assertTrue(entries.contains("word/media/image1.png"))
         val xml = readZipEntryText(outDocx, "word/document.xml")
         assertTrue(xml.contains("<w:drawing>"))
+        val drawingIds = Regex("""<wp:docPr id="(\d+)"""").findAll(xml).map { it.groupValues[1] }.toList()
+        assertEquals(2, drawingIds.size)
+        assertEquals(2, drawingIds.distinct().size)
         assertTrue(xml.contains("<w:tbl>"))
         assertTrue(xml.contains("تقرير مدمج بالصور والجداول"))
         assertFalse(xml.contains("backgroundImage"))
     }
 
+    @Test
+    fun `PPTX keeps all table rows by creating continuation slides`() = runTest {
+        val rows = (1..10).map { index ->
+            TableRowData(listOf("ROW_$index", "VALUE_$index"))
+        }
+        val page = ReconstructedPage(
+            jobId = "acc_pptx_long_table",
+            pageIndex = 0L,
+            status = PageStatus.COMPLETED.name,
+            blocks = listOf(
+                PageBlock(
+                    blockId = "long_table",
+                    blockType = BlockType.TABLE.name,
+                    tableRows = rows
+                )
+            )
+        )
+
+        val output = File(context.cacheDir, "long_table.pptx")
+        exportEngine.exportDocument("Long Table", listOf(page), ExportFormat.PPTX, output) { null }
+
+        val entries = listZipEntries(output)
+        assertTrue(entries.contains("ppt/slides/slide1.xml"))
+        assertTrue(entries.contains("ppt/slides/slide2.xml"))
+        val firstSlide = readZipEntryText(output, "ppt/slides/slide1.xml")
+        val secondSlide = readZipEntryText(output, "ppt/slides/slide2.xml")
+        assertTrue(firstSlide.contains("ROW_1"))
+        assertTrue(firstSlide.contains("ROW_8"))
+        assertTrue(secondSlide.contains("ROW_9"))
+        assertTrue(secondSlide.contains("ROW_10"))
+    }
+
+    @Test
+    fun `preprocessor rejects tiny recycled and invalid payload bitmap inputs safely`() = runTest {
+        val tiny = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            assertEquals(null, preprocessor.cropNormalizedRegion(tiny, 0, 0, 1000, 1000))
+        } finally {
+            tiny.recycle()
+        }
+
+        assertEquals(null, preprocessor.cropNormalizedRegion(tiny, 0, 0, 1000, 1000))
+
+        val valid = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        try {
+            var rejectedInvalidLimit = false
+            try {
+                preprocessor.scaleForGeminiPayload(valid, maxLongEdge = 0)
+            } catch (_: IllegalArgumentException) {
+                rejectedInvalidLimit = true
+            }
+            assertTrue("A non-positive payload edge must be rejected", rejectedInvalidLimit)
+        } finally {
+            valid.recycle()
+        }
+
+        var rejectedRecycledBitmap = false
+        try {
+            preprocessor.scaleForGeminiPayload(valid)
+        } catch (_: IllegalArgumentException) {
+            rejectedRecycledBitmap = true
+        }
+        assertTrue("A recycled bitmap must be rejected", rejectedRecycledBitmap)
+    }
+
+    @Test
+    fun `blank page does not produce a fabricated deskew angle`() = runTest {
+        val blank = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        try {
+            val prepared = preprocessor.preprocessPage(
+                sourceBitmap = blank,
+                autoDeskew = true,
+                autoEnhance = false
+            )
+            assertEquals(0.0, prepared.skewAngleDegrees, 0.0)
+            prepared.deskewedColorBitmap.recycle()
+            prepared.ocrBitmap.recycle()
+        } finally {
+            blank.recycle()
+        }
+    }
+
+    @Test
+    fun `fresh page snapshot wins over stale cache and invalid duplicate indices are filtered`() {
+        val cached = listOf(
+            ReconstructedPage(jobId = "snapshot", pageIndex = 0L, status = PageStatus.PENDING.name),
+            ReconstructedPage(jobId = "snapshot", pageIndex = 8L, status = PageStatus.COMPLETED.name)
+        )
+        val fetched = listOf(
+            ReconstructedPage(jobId = "snapshot", pageIndex = 1L, status = PageStatus.FAILED.name),
+            ReconstructedPage(jobId = "snapshot", pageIndex = 0L, status = PageStatus.COMPLETED.name),
+            ReconstructedPage(jobId = "snapshot", pageIndex = 1L, status = PageStatus.COMPLETED.name)
+        )
+
+        val merged = mergePageSnapshots(cached, fetched, totalPages = 2)
+
+        assertEquals(listOf(0L, 1L), merged.map { it.pageIndex })
+        assertEquals(PageStatus.COMPLETED.name, merged[0].status)
+        assertEquals(PageStatus.COMPLETED.name, merged[1].status)
+    }
     private fun readZipEntryText(zipFile: File, entryName: String): String {
         ZipInputStream(zipFile.inputStream()).use { zis ->
             var entry = zis.nextEntry

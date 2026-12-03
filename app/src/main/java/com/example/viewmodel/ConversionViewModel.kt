@@ -27,6 +27,8 @@ import com.example.vision.GeminiVisionOcrEngine
 import com.example.vision.PageVisionPreprocessor
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -50,6 +52,22 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun mergePageSnapshots(
+    cachedPages: List<ReconstructedPage>,
+    fetchedPages: List<ReconstructedPage>,
+    totalPages: Int
+): List<ReconstructedPage> {
+    require(totalPages > 0) { "totalPages must be positive" }
+    val merged = LinkedHashMap<Long, ReconstructedPage>()
+    cachedPages.forEach { page ->
+        if (page.pageIndex in 0 until totalPages.toLong()) merged[page.pageIndex] = page
+    }
+    // Fresh repository data wins over the asynchronously updated UI cache.
+    fetchedPages.forEach { page ->
+        if (page.pageIndex in 0 until totalPages.toLong()) merged[page.pageIndex] = page
+    }
+    return merged.values.sortedBy { it.pageIndex }
+}
 sealed interface ExportUiState {
     data object Idle : ExportUiState
     data class Generating(val format: ExportFormat) : ExportUiState
@@ -161,14 +179,17 @@ class ConversionViewModel(
                     if ((status == JobStatus.QUEUED || status == JobStatus.PROCESSING) && !isRunning) {
                         val pauseFlag = pauseFlags[job.id]
                         if (pauseFlag?.get() != true) {
+                            val totalPages = validatedPageCount(job, "استئناف المعالجة") ?: continue
                             val pages = runCatching { repository.fetchJobPagesOnce(currentUserId, job.id) }.getOrDefault(emptyList())
                             val pendingOrFailed = pages.filter {
-                                it.resolvedStatus() == PageStatus.PENDING ||
-                                    it.resolvedStatus() == PageStatus.FAILED ||
-                                    it.resolvedStatus() == PageStatus.PROCESSING
+                                it.pageIndex in 0 until totalPages.toLong() && (
+                                    it.resolvedStatus() == PageStatus.PENDING ||
+                                        it.resolvedStatus() == PageStatus.FAILED ||
+                                        it.resolvedStatus() == PageStatus.PROCESSING
+                                    )
                             }.map { it.pageIndex.toInt() }
-                            val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until job.totalPages.toInt()).toList()
-                            startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = indices)
+                            val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until totalPages).toList()
+                            startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = indices)
                         }
                     }
                 }
@@ -350,48 +371,79 @@ class ConversionViewModel(
     }
 
     fun pauseJob(job: ConversionJob, pages: List<ReconstructedPage>) {
+        val totalPages = validatedPageCount(job, "إيقاف المهمة وحفظ تقدمها") ?: return
         pauseFlags.getOrPut(job.id) { AtomicBoolean(false) }.set(true)
         activeJobCoroutines[job.id]?.cancel()
         activeJobCoroutines.remove(job.id)
         viewModelScope.launch {
-            val completed = pages.filter {
+            val validPages = pages.filter { it.pageIndex in 0 until totalPages.toLong() }
+            val completed = validPages.filter {
                 it.resolvedStatus() == PageStatus.COMPLETED || it.resolvedStatus() == PageStatus.NEEDS_REVIEW
             }.map { it.pageIndex.toInt() }
-            val failed = pages.filter { it.resolvedStatus() == PageStatus.FAILED }.map { it.pageIndex.toInt() }
+            val failed = validPages.filter { it.resolvedStatus() == PageStatus.FAILED }.map { it.pageIndex.toInt() }
             localStorage.saveCheckpoint(
                 job.localFolderId,
-                JobCheckpoint(job.id, job.title, job.totalPages.toInt(), completed, failed, paused = true)
+                JobCheckpoint(job.id, job.title, totalPages, completed, failed, paused = true)
             )
-            updateJobStats(job.id, pages, forceStatus = JobStatus.PAUSED)
+            updateJobStats(job.id, validPages, totalPages, forceStatus = JobStatus.PAUSED)
             _statusMessage.value = "تم إيقاف المعالجة مؤقتاً وحفظ التقدم."
         }
     }
 
     fun resumeJob(job: ConversionJob, pages: List<ReconstructedPage>) {
+        val totalPages = validatedPageCount(job, "استئناف المعالجة") ?: return
         val pendingOrFailed = pages
             .filter {
-                it.resolvedStatus() == PageStatus.PENDING ||
-                    it.resolvedStatus() == PageStatus.FAILED ||
-                    it.resolvedStatus() == PageStatus.PROCESSING
+                it.pageIndex in 0 until totalPages.toLong() && (
+                    it.resolvedStatus() == PageStatus.PENDING ||
+                        it.resolvedStatus() == PageStatus.FAILED ||
+                        it.resolvedStatus() == PageStatus.PROCESSING
+                    )
             }
             .map { it.pageIndex.toInt() }
-        val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until job.totalPages.toInt()).toList()
-        startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = indices)
+        val indices = if (pendingOrFailed.isNotEmpty()) pendingOrFailed else (0 until totalPages).toList()
+        startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = indices)
     }
 
     fun retryFailedPages(job: ConversionJob, pages: List<ReconstructedPage>) {
-        val failedIndices = pages
-            .filter { it.resolvedStatus() == PageStatus.FAILED }
+        val totalPages = validatedPageCount(job, "إعادة معالجة الصفحات") ?: return
+        val validFailedIndices = pages
+            .asSequence()
+            .filter { it.pageIndex in 0 until totalPages.toLong() && it.resolvedStatus() == PageStatus.FAILED }
             .map { it.pageIndex.toInt() }
-        if (failedIndices.isEmpty()) {
-            _statusMessage.value = "لا توجد صفحات فاشلة لإعادة معالجتها."
+            .distinct()
+            .toList()
+        if (validFailedIndices.isEmpty()) {
+            _statusMessage.value = "لا توجد صفحات فاشلة صالحة لإعادة معالجتها."
             return
         }
-        startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = failedIndices)
+        startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = validFailedIndices)
     }
 
     fun reprocessSinglePage(job: ConversionJob, pageIndex: Int) {
-        startJobProcessing(job.id, job.title, job.localFolderId, job.totalPages.toInt(), onlyIndices = listOf(pageIndex))
+        val totalPages = validatedPageCount(job, "إعادة معالجة الصفحة") ?: return
+        if (pageIndex !in 0 until totalPages) {
+            _errorMessage.value = "رقم الصفحة خارج نطاق المستند."
+            return
+        }
+        startJobProcessing(job.id, job.title, job.localFolderId, totalPages, onlyIndices = listOf(pageIndex))
+    }
+
+    private fun validatedPageCount(job: ConversionJob, action: String): Int? {
+        if (job.totalPages !in 1L..Int.MAX_VALUE.toLong()) {
+            _errorMessage.value = "لا يمكن $action: عدد صفحات المستند غير صالح (${job.totalPages})."
+            return null
+        }
+        return job.totalPages.toInt()
+    }
+
+    private fun validatedPageIndex(job: ConversionJob, page: ReconstructedPage, action: String): Int? {
+        val totalPages = validatedPageCount(job, action) ?: return null
+        if (page.pageIndex !in 0 until totalPages.toLong()) {
+            _errorMessage.value = "لا يمكن $action: رقم الصفحة خارج نطاق المستند."
+            return null
+        }
+        return page.pageIndex.toInt()
     }
 
     private fun startJobProcessing(
@@ -405,22 +457,28 @@ class ConversionViewModel(
         val pauseFlag = pauseFlags.getOrPut(jobId) { AtomicBoolean(false) }
         pauseFlag.set(false)
 
-        val coroutineJob = viewModelScope.launch {
-            val targetIndices = onlyIndices ?: (0 until totalPages).toList()
+        // Lazy start guarantees the job reference is registered before the coroutine can reach finally.
+        val coroutineJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val targetIndices = onlyIndices
+                ?.asSequence()
+                ?.filter { it in 0 until totalPages }
+                ?.distinct()
+                ?.toList()
+                ?: (0 until totalPages).toList()
             val parallelism = userProfile.value.parallelPages.toInt().coerceIn(1, 4)
             val semaphore = Semaphore(parallelism)
 
-            repository.updateJobProgress(
-                jobId = jobId,
-                processedPages = (totalPages - targetIndices.size).toLong().coerceAtLeast(0L),
-                failedPages = 0L,
-                status = JobStatus.PROCESSING,
-                detectedLanguages = emptyList(),
-                averageConfidence = 0.0,
-                reviewItemCount = 0L
-            )
-
             try {
+                repository.updateJobProgress(
+                    jobId = jobId,
+                    processedPages = (totalPages - targetIndices.size).toLong().coerceAtLeast(0L),
+                    failedPages = 0L,
+                    status = JobStatus.PROCESSING,
+                    detectedLanguages = emptyList(),
+                    averageConfidence = 0.0,
+                    reviewItemCount = 0L
+                )
+
                 // Chunk large PDFs into batches of 12 pages to stay resilient and persist checkpoints incrementally
                 val batches = targetIndices.chunked(12)
                 for (batch in batches) {
@@ -437,21 +495,24 @@ class ConversionViewModel(
                         }.awaitAll()
                     }
                     // Refresh checkpoint & job metrics after each batch
-                    val currentPages = getLatestPagesSnapshot(jobId)
+                    val currentPages = getLatestPagesSnapshot(jobId, totalPages)
                     val completed = currentPages.filter {
                         it.resolvedStatus() == PageStatus.COMPLETED || it.resolvedStatus() == PageStatus.NEEDS_REVIEW
+                    }.filter { it.pageIndex in 0 until totalPages.toLong() }
+                        .map { it.pageIndex.toInt() }
+                    val failed = currentPages.filter {
+                        it.pageIndex in 0 until totalPages.toLong() && it.resolvedStatus() == PageStatus.FAILED
                     }.map { it.pageIndex.toInt() }
-                    val failed = currentPages.filter { it.resolvedStatus() == PageStatus.FAILED }.map { it.pageIndex.toInt() }
                     localStorage.saveCheckpoint(
                         localFolderId,
                         JobCheckpoint(jobId, jobTitle, totalPages, completed, failed, paused = pauseFlag.get())
                     )
-                    updateJobStats(jobId, currentPages, forceStatus = if (pauseFlag.get()) JobStatus.PAUSED else JobStatus.PROCESSING)
+                    updateJobStats(jobId, currentPages, totalPages, forceStatus = if (pauseFlag.get()) JobStatus.PAUSED else JobStatus.PROCESSING)
                 }
 
                 if (!pauseFlag.get()) {
-                    val finalPages = getLatestPagesSnapshot(jobId)
-                    updateJobStats(jobId, finalPages, forceStatus = null)
+                    val finalPages = getLatestPagesSnapshot(jobId, totalPages)
+                    updateJobStats(jobId, finalPages, totalPages, forceStatus = null)
                     val avgConf = finalPages.filter { it.confidencePercent > 0 }.map { it.confidencePercent }
                         .average().takeIf { !it.isNaN() } ?: 0.0
                     repository.addHistoryEntry(
@@ -473,10 +534,13 @@ class ConversionViewModel(
                 Log.e(TAG, "Batch processing failed", e)
                 _errorMessage.value = e.localizedMessage ?: "حدث خطأ أثناء معالجة الصفحات"
             } finally {
-                activeJobCoroutines.remove(jobId)
+                // A cancelled predecessor may finish after a replacement job has been registered.
+                // Remove only this coroutine so its cleanup cannot erase the newer active job.
+                currentCoroutineContext()[Job]?.let { activeJobCoroutines.remove(jobId, it) }
             }
         }
         activeJobCoroutines[jobId] = coroutineJob
+        coroutineJob.start()
     }
 
     private suspend fun processSinglePage(jobId: String, localFolderId: String, pageIndex: Int) {
@@ -549,9 +613,12 @@ class ConversionViewModel(
                     )
                     if (cropBmp != null) {
                         val cropName = "crop_p${pageIndex}_b${bIdx}.png"
-                        localStorage.saveBitmapPng(localFolderId, cropName, cropBmp)
-                        cropBmp.recycle()
-                        blk.copy(imageCropFile = cropName)
+                        try {
+                            localStorage.saveBitmapPng(localFolderId, cropName, cropBmp)
+                            blk.copy(imageCropFile = cropName)
+                        } finally {
+                            if (!cropBmp.isRecycled) cropBmp.recycle()
+                        }
                     } else blk
                 } else blk
             }
@@ -614,38 +681,47 @@ class ConversionViewModel(
         )
     }
 
-    private suspend fun getLatestPagesSnapshot(jobId: String): List<ReconstructedPage> {
+    private suspend fun getLatestPagesSnapshot(jobId: String, totalPages: Int): List<ReconstructedPage> {
         val state = selectedJobPagesState.value
-        if (jobId == _selectedJobId.value && state is UiState.Success && state.data.isNotEmpty()) {
-            return state.data
-        }
-        return repository.fetchJobPagesOnce(currentUserId, jobId)
+        val cachedPages = if (jobId == _selectedJobId.value && state is UiState.Success) state.data else emptyList()
+        // The StateFlow listener may lag behind writes made by the current batch.
+        // Prefer fresh repository records so stale PENDING/PROCESSING rows cannot win.
+        val fetchedPages = repository.fetchJobPagesOnce(currentUserId, jobId)
+        return mergePageSnapshots(cachedPages, fetchedPages, totalPages)
     }
 
     private suspend fun updateJobStats(
         jobId: String,
         pages: List<ReconstructedPage>,
+        totalPages: Int,
         forceStatus: JobStatus?
     ) {
-        if (pages.isEmpty()) return
-        val completedCount = pages.count {
+        val validPages = pages
+            .asSequence()
+            .filter { it.pageIndex in 0 until totalPages.toLong() }
+            .distinctBy { it.pageIndex }
+            .toList()
+        if (validPages.isEmpty()) return
+        val completedCount = validPages.count {
             it.resolvedStatus() == PageStatus.COMPLETED || it.resolvedStatus() == PageStatus.NEEDS_REVIEW
         }.toLong()
-        val failedCount = pages.count { it.resolvedStatus() == PageStatus.FAILED }.toLong()
-        val reviewCount = pages.sumOf { p ->
+        val failedCount = validPages.count { it.resolvedStatus() == PageStatus.FAILED }.toLong()
+        val reviewCount = validPages.sumOf { p ->
             p.uncertainTokens.count { !it.resolved } +
                 p.lostElements.size +
                 p.blocks.count { it.needsReview }
         }.toLong()
-        val langs = pages.flatMap { it.detectedLanguage.split(",") }
+        val langs = validPages.flatMap { it.detectedLanguage.split(",") }
             .map { it.trim() }
             .filter { it.isNotBlank() && it != "unknown" }
             .distinct()
-        val confidences = pages.filter { it.confidencePercent > 0 }.map { it.confidencePercent }
+        val confidences = validPages.filter { it.confidencePercent > 0 }.map { it.confidencePercent }
         val avgConfidence = if (confidences.isNotEmpty()) confidences.average() else 0.0
 
+        val accountedPages = completedCount + failedCount
         val derivedStatus = forceStatus ?: when {
-            failedCount == pages.size.toLong() -> JobStatus.FAILED
+            failedCount == totalPages.toLong() -> JobStatus.FAILED
+            accountedPages < totalPages.toLong() -> JobStatus.PROCESSING
             failedCount > 0L || reviewCount > 0L -> JobStatus.NEEDS_REVIEW
             else -> JobStatus.COMPLETED
         }
@@ -759,6 +835,7 @@ class ConversionViewModel(
         footerText: String?,
         pageNumberText: String?
     ) {
+        val safePageIndex = validatedPageIndex(job, page, "حفظ تعديلات الصفحة") ?: return
         viewModelScope.launch {
             val stillNeedsReview = tokens.any { !it.resolved } ||
                 page.lostElements.isNotEmpty() ||
@@ -766,7 +843,7 @@ class ConversionViewModel(
             val nextStatus = if (stillNeedsReview) PageStatus.NEEDS_REVIEW else PageStatus.COMPLETED
             val res = repository.updatePageContent(
                 jobId = job.id,
-                pageId = pageDocId(page.pageIndex.toInt()),
+                pageId = pageDocId(safePageIndex),
                 status = nextStatus,
                 rtlLayout = rtlLayout,
                 headerText = headerText,
@@ -784,6 +861,7 @@ class ConversionViewModel(
     }
 
     fun proofreadCurrentPage(job: ConversionJob, page: ReconstructedPage) {
+        val safePageIndex = validatedPageIndex(job, page, "تدقيق الصفحة") ?: return
         viewModelScope.launch {
             _isProofreading.value = true
             try {
@@ -795,7 +873,7 @@ class ConversionViewModel(
                     val merged = page.uncertainTokens + suggestions.filter { it.word !in existingWords }
                     repository.updatePageContent(
                         jobId = job.id,
-                        pageId = pageDocId(page.pageIndex.toInt()),
+                        pageId = pageDocId(safePageIndex),
                         status = PageStatus.NEEDS_REVIEW,
                         rtlLayout = page.rtlLayout,
                         headerText = page.headerText,
@@ -820,12 +898,34 @@ class ConversionViewModel(
         viewModelScope.launch {
             _exportState.value = ExportUiState.Generating(format)
             try {
+                require(job.totalPages in 1L..Int.MAX_VALUE.toLong()) {
+                    "لا يمكن التصدير: عدد صفحات المستند غير صالح (${job.totalPages})."
+                }
+                val expectedPageCount = job.totalPages.toInt()
+                require(pages.size == expectedPageCount) {
+                    "لا يمكن التصدير: عدد الصفحات المحمّلة (${pages.size}) لا يطابق العدد المتوقع ($expectedPageCount)."
+                }
+                val orderedPages = pages.sortedBy { it.pageIndex }
+                require(orderedPages.map { it.pageIndex }.distinct().size == expectedPageCount &&
+                    orderedPages.map { it.pageIndex } == (0 until expectedPageCount).map { it.toLong() }) {
+                    "لا يمكن التصدير: توجد صفحات مفقودة أو مكررة."
+                }
+                val incompletePages = orderedPages.filter {
+                    it.resolvedStatus() == PageStatus.PENDING ||
+                        it.resolvedStatus() == PageStatus.PROCESSING ||
+                        it.resolvedStatus() == PageStatus.FAILED
+                }
+                require(incompletePages.isEmpty()) {
+                    "لا يمكن التصدير: يجب إكمال معالجة جميع الصفحات أولاً. الصفحات غير المكتملة: " +
+                        incompletePages.joinToString { (it.pageIndex + 1L).toString() }
+                }
+
                 val safeTitle = job.title.replace(Regex("[^\\p{L}\\p{N}_\\-]"), "_").ifBlank { "document" }
                 val fileName = "${safeTitle}_${System.currentTimeMillis()}.${format.extension}"
                 val outFile = localStorage.exportFile(fileName)
                 exportEngine.exportDocument(
                     title = job.title,
-                    pages = pages,
+                    pages = orderedPages,
                     format = format,
                     outputFile = outFile,
                     resolveCropFile = { cropName ->
@@ -840,7 +940,7 @@ class ConversionViewModel(
                         jobId = job.id,
                         jobTitle = job.title,
                         action = HistoryAction.EXPORTED.name,
-                        pageCount = pages.size.toLong(),
+                        pageCount = orderedPages.size.toLong(),
                         averageConfidence = job.averageConfidence,
                         exportFormat = format.name,
                         exportedFileName = fileName

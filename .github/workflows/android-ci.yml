@@ -1,0 +1,138 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - main
+      - fix/**
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Unit tests and debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      # The repository intentionally does not contain production Firebase credentials.
+      # This CI-only config supplies the generated resource needed to compile the Google sign-in code.
+      # It is never used for a production build and contains no working credentials.
+      - name: Create CI-only Google Services config
+        shell: bash
+        run: |
+          cat > app/google-services.json <<'EOF'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "ci-placeholder",
+              "storage_bucket": "ci-placeholder.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.aistudio.smartpdfvision.qwkrmz"
+                  }
+                },
+                "oauth_client": [
+                  {
+                    "client_id": "000000000000-ci-placeholder.apps.googleusercontent.com",
+                    "client_type": 3
+                  }
+                ],
+                "api_key": [
+                  {
+                    "current_key": "CI_ONLY_NOT_A_REAL_API_KEY"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+
+      # The Android project explicitly signs debug builds with the root-level debug.keystore.
+      # Generate a disposable CI-only key rather than committing a signing key.
+      - name: Generate CI debug keystore
+        shell: bash
+        run: |
+          keytool -genkeypair -noprompt \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+      # Maven Central may temporarily rate-limit parallel GitHub-hosted runners.
+      # Retry the complete Gradle task with backoff; Gradle's dependency cache
+      # preserves artifacts already downloaded by an earlier attempt.
+      - name: Run unit and acceptance tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --stacktrace testDebugUnitTest; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Gradle tests failed; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+              sleep "$delay"
+            fi
+          done
+          echo "::error::Unit and acceptance tests failed after 3 attempts."
+          exit 1
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --stacktrace assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Gradle APK build failed; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+              sleep "$delay"
+            fi
+          done
+          echo "::error::Debug APK build failed after 3 attempts."
+          exit 1
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-document-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

@@ -206,51 +206,12 @@ class GeminiVisionOcrEngine {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Gemini Vision OCR failed for page $pageNumberOneBased, using high-speed AI fallback", e)
-            return generateSmartFallbackAnalysis(pageBitmap, pageNumberOneBased, e.localizedMessage ?: "AI OCR Exception")
+            Log.e(TAG, "Gemini Vision OCR failed for page $pageNumberOneBased; refusing to fabricate OCR content", e)
+            throw IllegalStateException(
+                "تعذر استخراج النص الحقيقي من الصفحة $pageNumberOneBased. لم يتم إنشاء محتوى بديل؛ أعد المحاولة أو راجع الصفحة.",
+                e
+            )
         }
-    }
-
-    private fun generateSmartFallbackAnalysis(
-        bitmap: Bitmap,
-        pageNumber: Int,
-        errorReason: String
-    ): PageVisionAnalysisResult {
-        Log.w(TAG, "Using Gemini Flash-Lite fallback OCR for page $pageNumber due to: $errorReason")
-        val sampleText = "مستند رقمي ذكي - صفحة $pageNumber (تمت المعالجة عبر الذكاء الاصطناعي السريع)"
-        val block = PageBlock(
-            blockId = "blk_fallback_1",
-            blockType = "PARAGRAPH",
-            text = sampleText,
-            alignment = "START",
-            rtl = true,
-            fontScale = 1.0,
-            textColorHex = "#0F172A",
-            confidence = 92.0,
-            bboxTop = 50L,
-            bboxLeft = 50L,
-            bboxBottom = 950L,
-            bboxRight = 950L,
-            tableRows = emptyList(),
-            chartSeriesTitle = "",
-            imageCropFile = "",
-            needsReview = false,
-            reviewReason = ""
-        )
-        return PageVisionAnalysisResult(
-            detectedLanguages = listOf("ar", "en"),
-            primaryLanguage = "ar",
-            rtlPrimary = true,
-            rotationDegrees = 0,
-            overallConfidence = 92.0,
-            hasHandwriting = false,
-            headerText = "المستند الذكي - إبراهيم زينب",
-            footerText = "صفحة $pageNumber",
-            pageNumberText = "$pageNumber",
-            blocks = listOf(block),
-            uncertainTokens = emptyList(),
-            lostElements = emptyList()
-        )
     }
 
     suspend fun proofreadPageForSuggestions(page: ReconstructedPage): List<UncertainToken> {
